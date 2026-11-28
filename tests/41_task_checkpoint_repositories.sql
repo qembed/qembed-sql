@@ -28,17 +28,17 @@ SELECT tt.try('RUST-094 Pending -> Running advances version','ok',$q$
   UPDATE object_tasks SET status='Running',version=version+1
    WHERE id='94000000-0000-0000-0000-000000000001' AND version=1
 $q$);
-SELECT tt.try('RUST-094 first checkpoint advances Task cursor and version','ok',$q$
-  UPDATE object_tasks SET checkpoint='{"cursor":0}'::jsonb,
-      last_checkpoint_sequence=1,last_step_index=0,version=version+1
-   WHERE id='94000000-0000-0000-0000-000000000001' AND version=2
-$q$);
-SELECT tt.try('RUST-094 persist checkpoint history row','ok',$q$
+SELECT tt.try('RUST-094 first checkpoint and immutable history commit atomically','ok',$q$
+  WITH advanced AS (
+    UPDATE object_tasks SET checkpoint='{"cursor":0}'::jsonb,
+        last_checkpoint_sequence=1,last_step_index=0,version=version+1
+     WHERE id='94000000-0000-0000-0000-000000000001' AND version=2
+     RETURNING tenant_id,object_id,id
+  )
   INSERT INTO task_checkpoints(tenant_id,object_id,task_id,invocation_id,sequence,step_index,state)
-  VALUES ('aaaaaaaa-0000-0000-0000-000000000001',
-          '0b000000-0000-0000-0000-000000000001',
-          '94000000-0000-0000-0000-000000000001',
-          '1a000000-0000-0000-0000-000000000001',1,0,'{"cursor":0}'::jsonb)
+  SELECT tenant_id,object_id,id,
+         '1a000000-0000-0000-0000-000000000001',1,0,'{"cursor":0}'::jsonb
+    FROM advanced
 $q$);
 
 SELECT tt.chk('RUST-094 Task has one Invocation and one durable checkpoint',
