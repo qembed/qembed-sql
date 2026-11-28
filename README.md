@@ -150,6 +150,14 @@ Rust-репозиторий — неизменяемый источник кон
 - No Rust source, migrations, or roadmap changes.
 
 
+### RUST-094: Task and Checkpoint persistence contract
+
+- `object_tasks` is the durable Task parent. It carries an optimistic `version` and Task-wide checkpoint cursor (`last_checkpoint_sequence`, `last_step_index`); its lifecycle matches the approved Rust Task state machine.
+- `task_invocations` is an append-only tenant/object-scoped relation allowing one Task to own multiple Invocation attempts. Composite foreign keys require the child Invocation to belong to the same tenant and Object.
+- `task_checkpoints` stores immutable checkpoint history keyed by Task and monotonically increasing sequence. It references the Task/Invocation attachment, preventing checkpoints from unattached or foreign Invocations.
+- Both child tables have ENABLE + FORCE RLS and the generic tenant policy. Runtime has SELECT/INSERT only; checkpoint and attachment history cannot be updated or deleted.
+- `tests/41_task_checkpoint_repositories.sql` covers creation, child attachment, version advancement, valid/invalid cursor progression, invalid Task transition, immutable history and cross-tenant visibility/write rejection. It is included in `tests/run_smoke.sh`.
+
 ## Future work (после AUDIT-001…010)
 
 Аудиты Rust-совместимости завершены. Следующие этапы — это отдельные проверки готовности и развитие SQL-эксплуатации; они не являются поводом менять Rust-контракты. При расхождении реализация SQL по-прежнему адаптируется к действующему Rust.
