@@ -1557,6 +1557,30 @@ CREATE TRIGGER trg_task_checkpoints_guard
   BEFORE INSERT OR UPDATE OR DELETE ON task_checkpoints
   FOR EACH ROW EXECUTE FUNCTION task_checkpoint_guard();
 
+-- A cursor advance is not durable unless the matching immutable history row
+-- exists by transaction commit.
+CREATE FUNCTION task_checkpoint_projection_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $task_checkpoint_projection_guard$
+BEGIN
+  IF NEW.last_checkpoint_sequence IS DISTINCT FROM OLD.last_checkpoint_sequence
+     AND NOT EXISTS (
+       SELECT 1 FROM task_checkpoints cp
+        WHERE cp.tenant_id=NEW.tenant_id AND cp.object_id=NEW.object_id
+          AND cp.task_id=NEW.id AND cp.sequence=NEW.last_checkpoint_sequence
+          AND cp.step_index=NEW.last_step_index AND cp.state=NEW.checkpoint
+     ) THEN
+    RAISE EXCEPTION 'Task checkpoint cursor has no matching immutable history row'
+      USING ERRCODE = '23514';
+  END IF;
+  RETURN NULL;
+END
+$task_checkpoint_projection_guard$;
+
+CREATE CONSTRAINT TRIGGER trg_task_checkpoint_projection_guard
+  AFTER UPDATE ON object_tasks
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION task_checkpoint_projection_guard();
+
 CREATE TABLE deletion_jobs (
   id UUID PRIMARY KEY, tenant_id UUID NOT NULL, caller_id UUID NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('Pending','Running','Done','Failed')),

@@ -155,6 +155,7 @@ Rust-репозиторий — неизменяемый источник кон
 - `object_tasks` is the durable Task parent. It carries an optimistic `version` and Task-wide checkpoint cursor (`last_checkpoint_sequence`, `last_step_index`); its lifecycle matches the approved Rust Task state machine.
 - `task_invocations` is an append-only tenant/object-scoped relation allowing one Task to own multiple Invocation attempts. Composite foreign keys require the child Invocation to belong to the same tenant and Object.
 - `task_checkpoints` stores immutable checkpoint history keyed by Task and monotonically increasing sequence. It references the Task/Invocation attachment, preventing checkpoints from unattached or foreign Invocations.
+- A deferred commit-time constraint requires every Task cursor advance to have the matching immutable checkpoint history row before the transaction can commit.
 - Both child tables have ENABLE + FORCE RLS and the generic tenant policy. Runtime has SELECT/INSERT only; checkpoint and attachment history cannot be updated or deleted.
 - `tests/41_task_checkpoint_repositories.sql` covers creation, child attachment, version advancement, valid/invalid cursor progression, invalid Task transition, immutable history and cross-tenant visibility/write rejection. It is included in `tests/run_smoke.sh`.
 
