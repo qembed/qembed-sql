@@ -1390,11 +1390,47 @@ CREATE TABLE object_goals (
 );
 CREATE TABLE object_tasks (
   id UUID PRIMARY KEY, tenant_id UUID NOT NULL, object_id UUID NOT NULL, goal_id UUID,
-  status TEXT NOT NULL, checkpoint JSONB, lease_owner TEXT, lease_until TIMESTAMPTZ,
+  status TEXT NOT NULL CHECK (status IN ('Pending','Running','Waiting','Completed','Failed','Cancelled')),
+  checkpoint JSONB, version BIGINT NOT NULL DEFAULT 0 CHECK (version >= 0),
+  last_checkpoint_sequence BIGINT NOT NULL DEFAULT 0 CHECK (last_checkpoint_sequence >= 0),
+  last_step_index INTEGER,
+  lease_owner TEXT, lease_until TIMESTAMPTZ,
   fencing_token BIGINT NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
   deadline TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((last_checkpoint_sequence = 0 AND last_step_index IS NULL)
+      OR (last_checkpoint_sequence > 0 AND last_step_index >= 0
+          AND last_checkpoint_sequence = last_step_index::BIGINT + 1)),
+  UNIQUE (tenant_id, object_id, id),
   FOREIGN KEY (tenant_id, object_id) REFERENCES objects(tenant_id, object_id),
   FOREIGN KEY (tenant_id, object_id, goal_id) REFERENCES object_goals(tenant_id, object_id, id)
+);
+
+-- A Task is the durable parent of multiple Invocation attempts. Composite
+-- foreign keys make cross-tenant and cross-object attachment impossible.
+CREATE TABLE task_invocations (
+  tenant_id UUID NOT NULL, object_id UUID NOT NULL, task_id UUID NOT NULL,
+  invocation_id UUID NOT NULL, attached_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, object_id, task_id, invocation_id),
+  FOREIGN KEY (tenant_id, object_id, task_id)
+    REFERENCES object_tasks(tenant_id, object_id, id),
+  FOREIGN KEY (tenant_id, object_id, invocation_id)
+    REFERENCES object_invocations(tenant_id, object_id, id)
+);
+CREATE INDEX idx_task_invocations_invocation
+  ON task_invocations (tenant_id, object_id, invocation_id);
+
+-- Checkpoints are immutable history. object_tasks.checkpoint remains the
+-- current JSON projection for compatibility; sequence/step columns are the
+-- CAS cursor for the Task aggregate.
+CREATE TABLE task_checkpoints (
+  tenant_id UUID NOT NULL, object_id UUID NOT NULL, task_id UUID NOT NULL,
+  invocation_id UUID NOT NULL, sequence BIGINT NOT NULL CHECK (sequence > 0),
+  step_index INTEGER NOT NULL CHECK (step_index >= 0),
+  state JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, object_id, task_id, sequence),
+  UNIQUE (tenant_id, object_id, task_id, step_index),
+  FOREIGN KEY (tenant_id, object_id, task_id, invocation_id)
+    REFERENCES task_invocations(tenant_id, object_id, task_id, invocation_id)
 );
 
 CREATE TABLE deletion_jobs (
@@ -1444,7 +1480,7 @@ BEGIN
     'object_tools','policy_decisions',
     'tool_command_payloads','tool_executions','events','outbox_messages','object_budgets',
     'budget_reservations','provider_call_attempts','usage_counters','caller_usage_counters','budget_event_dedup',
-    'object_goals','object_tasks','deletion_jobs','deletion_ledger',
+    'object_goals','object_tasks','task_invocations','task_checkpoints','deletion_jobs','deletion_ledger',
     'principal_caller_delegations','event_stream_counters']
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
@@ -1612,7 +1648,7 @@ BEGIN
       'object_tools','policy_decisions','tool_command_payloads','tool_executions',
       'event_stream_counters','events','outbox_messages','outbox_publication_receipts','object_budgets',
       'budget_reservations','provider_call_attempts','usage_counters','caller_usage_counters',
-      'budget_event_dedup','object_goals','object_tasks','deletion_jobs','deletion_ledger'
+      'budget_event_dedup','object_goals','object_tasks','task_invocations','task_checkpoints','deletion_jobs','deletion_ledger'
     ]) AS expected(table_name)
     LEFT JOIN pg_class c ON c.relname=expected.table_name
       AND c.relnamespace='public'::regnamespace AND c.relkind IN ('r','p')
@@ -1671,7 +1707,7 @@ BEGIN
        'event_stream_counters','events','outbox_messages','outbox_publication_receipts','object_budgets',
        'budget_reservations','provider_call_attempts','usage_counters','caller_usage_counters',
        'budget_event_dedup','rate_limit_buckets','kill_switches','object_goals',
-       'object_tasks','deletion_jobs','deletion_ledger','retention_log'
+       'object_tasks','task_invocations','task_checkpoints','deletion_jobs','deletion_ledger','retention_log'
      ]);
   IF unclassified_tables IS NOT NULL THEN
     RAISE EXCEPTION 'public tables lack an explicit tenant/global classification: %', unclassified_tables
@@ -2040,6 +2076,7 @@ GRANT SELECT ON embedding_models, tool_definitions, tool_versions, tenants, prin
 GRANT SELECT (tenant_id, caller_id, principal_kind, disabled_at) ON owner_principals TO qembed_runtime;
 GRANT SELECT (tenant_id, caller_id, token_hash, revoked_at) ON owner_credentials TO qembed_runtime;
 GRANT SELECT ON principal_caller_delegations TO qembed_runtime;
+GRANT SELECT, INSERT ON task_invocations, task_checkpoints TO qembed_runtime;
 GRANT SELECT, INSERT, UPDATE ON
   objects, object_versions, callers, object_invocations, invocation_idempotency,
   interaction_messages, knowledge_revisions, knowledge_documents, knowledge_chunks,
