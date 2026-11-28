@@ -1390,12 +1390,172 @@ CREATE TABLE object_goals (
 );
 CREATE TABLE object_tasks (
   id UUID PRIMARY KEY, tenant_id UUID NOT NULL, object_id UUID NOT NULL, goal_id UUID,
-  status TEXT NOT NULL, checkpoint JSONB, lease_owner TEXT, lease_until TIMESTAMPTZ,
+  status TEXT NOT NULL CHECK (status IN ('Pending','Running','Waiting','Completed','Failed','Cancelled')),
+  checkpoint JSONB, version BIGINT NOT NULL DEFAULT 0 CHECK (version >= 0),
+  last_checkpoint_sequence BIGINT NOT NULL DEFAULT 0 CHECK (last_checkpoint_sequence >= 0),
+  last_step_index INTEGER,
+  lease_owner TEXT, lease_until TIMESTAMPTZ,
   fencing_token BIGINT NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
   deadline TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((last_checkpoint_sequence = 0 AND last_step_index IS NULL)
+      OR (last_checkpoint_sequence > 0 AND last_step_index >= 0
+          AND last_checkpoint_sequence = last_step_index::BIGINT + 1)),
+  UNIQUE (tenant_id, object_id, id),
   FOREIGN KEY (tenant_id, object_id) REFERENCES objects(tenant_id, object_id),
   FOREIGN KEY (tenant_id, object_id, goal_id) REFERENCES object_goals(tenant_id, object_id, id)
 );
+
+-- A Task is the durable parent of multiple Invocation attempts. Composite
+-- foreign keys make cross-tenant and cross-object attachment impossible.
+CREATE TABLE task_invocations (
+  tenant_id UUID NOT NULL, object_id UUID NOT NULL, task_id UUID NOT NULL,
+  invocation_id UUID NOT NULL, attached_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, object_id, task_id, invocation_id),
+  FOREIGN KEY (tenant_id, object_id, task_id)
+    REFERENCES object_tasks(tenant_id, object_id, id),
+  FOREIGN KEY (tenant_id, object_id, invocation_id)
+    REFERENCES object_invocations(tenant_id, object_id, id)
+);
+CREATE INDEX idx_task_invocations_invocation
+  ON task_invocations (tenant_id, object_id, invocation_id);
+
+-- Checkpoints are immutable history. object_tasks.checkpoint remains the
+-- current JSON projection for compatibility; sequence/step columns are the
+-- CAS cursor for the Task aggregate.
+CREATE TABLE task_checkpoints (
+  tenant_id UUID NOT NULL, object_id UUID NOT NULL, task_id UUID NOT NULL,
+  invocation_id UUID NOT NULL, sequence BIGINT NOT NULL CHECK (sequence > 0),
+  step_index INTEGER NOT NULL CHECK (step_index >= 0),
+  state JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, object_id, task_id, sequence),
+  UNIQUE (tenant_id, object_id, task_id, step_index),
+  FOREIGN KEY (tenant_id, object_id, task_id, invocation_id)
+    REFERENCES task_invocations(tenant_id, object_id, task_id, invocation_id)
+);
+
+CREATE FUNCTION object_tasks_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $object_tasks_guard$
+DECLARE
+  status_changed BOOLEAN;
+  cursor_changed BOOLEAN;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.status <> 'Pending' OR NEW.version <> 0
+       OR NEW.last_checkpoint_sequence <> 0 OR NEW.last_step_index IS NOT NULL
+       OR NEW.checkpoint IS NOT NULL THEN
+      RAISE EXCEPTION 'new Task must start Pending with an empty checkpoint cursor'
+        USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF (NEW.id, NEW.tenant_id, NEW.object_id, NEW.goal_id, NEW.created_at)
+     IS DISTINCT FROM
+     (OLD.id, OLD.tenant_id, OLD.object_id, OLD.goal_id, OLD.created_at) THEN
+    RAISE EXCEPTION 'Task identity is immutable' USING ERRCODE = '55000';
+  END IF;
+
+  status_changed := NEW.status IS DISTINCT FROM OLD.status;
+  cursor_changed := (NEW.last_checkpoint_sequence, NEW.last_step_index, NEW.checkpoint)
+                    IS DISTINCT FROM
+                    (OLD.last_checkpoint_sequence, OLD.last_step_index, OLD.checkpoint);
+
+  IF status_changed AND NOT (
+       (OLD.status = 'Pending' AND NEW.status IN ('Running','Failed','Cancelled'))
+    OR (OLD.status = 'Running' AND NEW.status IN ('Waiting','Completed','Failed','Cancelled'))
+    OR (OLD.status = 'Waiting' AND NEW.status IN ('Running','Failed','Cancelled'))
+  ) THEN
+    RAISE EXCEPTION 'invalid Task transition: % -> %', OLD.status, NEW.status
+      USING ERRCODE = '23514';
+  END IF;
+
+  IF cursor_changed THEN
+    IF status_changed OR NEW.status <> 'Running'
+       OR NEW.last_checkpoint_sequence <> OLD.last_checkpoint_sequence + 1
+       OR NEW.last_step_index IS NULL
+       OR NEW.last_step_index <> COALESCE(OLD.last_step_index + 1, 0)
+       OR NEW.checkpoint IS NULL THEN
+      RAISE EXCEPTION 'invalid Task checkpoint progression'
+        USING ERRCODE = '23514';
+    END IF;
+  END IF;
+
+  IF (status_changed OR cursor_changed OR NEW.version IS DISTINCT FROM OLD.version)
+     AND NEW.version <> OLD.version + 1 THEN
+    RAISE EXCEPTION 'Task optimistic version must advance exactly once'
+      USING ERRCODE = '40001';
+  END IF;
+
+  IF NOT status_changed AND NOT cursor_changed
+     AND NEW.version IS DISTINCT FROM OLD.version
+     AND NEW.version <> OLD.version + 1 THEN
+    RAISE EXCEPTION 'Task version cannot move backwards or skip'
+      USING ERRCODE = '40001';
+  END IF;
+
+  RETURN NEW;
+END
+$object_tasks_guard$;
+
+CREATE TRIGGER trg_object_tasks_guard
+  BEFORE INSERT OR UPDATE ON object_tasks
+  FOR EACH ROW EXECUTE FUNCTION object_tasks_guard();
+
+CREATE FUNCTION task_invocation_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $task_invocation_guard$
+DECLARE task_status TEXT;
+BEGIN
+  IF TG_OP <> 'INSERT' THEN
+    RAISE EXCEPTION 'Task-Invocation attachments are append-only'
+      USING ERRCODE = '55000';
+  END IF;
+  SELECT status INTO task_status
+    FROM object_tasks
+   WHERE tenant_id = NEW.tenant_id AND object_id = NEW.object_id AND id = NEW.task_id
+   FOR UPDATE;
+  IF NOT FOUND OR task_status IN ('Completed','Failed','Cancelled') THEN
+    RAISE EXCEPTION 'Task is missing or terminal; Invocation cannot be attached'
+      USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END
+$task_invocation_guard$;
+
+CREATE TRIGGER trg_task_invocations_guard
+  BEFORE INSERT OR UPDATE OR DELETE ON task_invocations
+  FOR EACH ROW EXECUTE FUNCTION task_invocation_guard();
+
+CREATE FUNCTION task_checkpoint_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $task_checkpoint_guard$
+DECLARE task_status TEXT; task_sequence BIGINT; task_step INTEGER; task_state JSONB;
+BEGIN
+  IF TG_OP <> 'INSERT' THEN
+    RAISE EXCEPTION 'Task checkpoints are immutable'
+      USING ERRCODE = '55000';
+  END IF;
+  SELECT status, last_checkpoint_sequence, last_step_index, checkpoint
+    INTO task_status, task_sequence, task_step, task_state
+    FROM object_tasks
+   WHERE tenant_id = NEW.tenant_id AND object_id = NEW.object_id AND id = NEW.task_id
+   FOR UPDATE;
+  IF NOT FOUND OR task_status <> 'Running'
+     OR task_sequence <> NEW.sequence OR task_step <> NEW.step_index
+     OR task_state IS DISTINCT FROM NEW.state
+     OR NOT EXISTS (
+       SELECT 1 FROM task_invocations ti
+        WHERE ti.tenant_id=NEW.tenant_id AND ti.object_id=NEW.object_id
+          AND ti.task_id=NEW.task_id AND ti.invocation_id=NEW.invocation_id
+     ) THEN
+    RAISE EXCEPTION 'checkpoint does not match the current Task cursor or attached Invocation'
+      USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END
+$task_checkpoint_guard$;
+
+CREATE TRIGGER trg_task_checkpoints_guard
+  BEFORE INSERT OR UPDATE OR DELETE ON task_checkpoints
+  FOR EACH ROW EXECUTE FUNCTION task_checkpoint_guard();
 
 CREATE TABLE deletion_jobs (
   id UUID PRIMARY KEY, tenant_id UUID NOT NULL, caller_id UUID NOT NULL,
@@ -1444,7 +1604,7 @@ BEGIN
     'object_tools','policy_decisions',
     'tool_command_payloads','tool_executions','events','outbox_messages','object_budgets',
     'budget_reservations','provider_call_attempts','usage_counters','caller_usage_counters','budget_event_dedup',
-    'object_goals','object_tasks','deletion_jobs','deletion_ledger',
+    'object_goals','object_tasks','task_invocations','task_checkpoints','deletion_jobs','deletion_ledger',
     'principal_caller_delegations','event_stream_counters']
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
@@ -1612,7 +1772,7 @@ BEGIN
       'object_tools','policy_decisions','tool_command_payloads','tool_executions',
       'event_stream_counters','events','outbox_messages','outbox_publication_receipts','object_budgets',
       'budget_reservations','provider_call_attempts','usage_counters','caller_usage_counters',
-      'budget_event_dedup','object_goals','object_tasks','deletion_jobs','deletion_ledger'
+      'budget_event_dedup','object_goals','object_tasks','task_invocations','task_checkpoints','deletion_jobs','deletion_ledger'
     ]) AS expected(table_name)
     LEFT JOIN pg_class c ON c.relname=expected.table_name
       AND c.relnamespace='public'::regnamespace AND c.relkind IN ('r','p')
@@ -1671,7 +1831,7 @@ BEGIN
        'event_stream_counters','events','outbox_messages','outbox_publication_receipts','object_budgets',
        'budget_reservations','provider_call_attempts','usage_counters','caller_usage_counters',
        'budget_event_dedup','rate_limit_buckets','kill_switches','object_goals',
-       'object_tasks','deletion_jobs','deletion_ledger','retention_log'
+       'object_tasks','task_invocations','task_checkpoints','deletion_jobs','deletion_ledger','retention_log'
      ]);
   IF unclassified_tables IS NOT NULL THEN
     RAISE EXCEPTION 'public tables lack an explicit tenant/global classification: %', unclassified_tables
@@ -2040,6 +2200,7 @@ GRANT SELECT ON embedding_models, tool_definitions, tool_versions, tenants, prin
 GRANT SELECT (tenant_id, caller_id, principal_kind, disabled_at) ON owner_principals TO qembed_runtime;
 GRANT SELECT (tenant_id, caller_id, token_hash, revoked_at) ON owner_credentials TO qembed_runtime;
 GRANT SELECT ON principal_caller_delegations TO qembed_runtime;
+GRANT SELECT, INSERT ON task_invocations, task_checkpoints TO qembed_runtime;
 GRANT SELECT, INSERT, UPDATE ON
   objects, object_versions, callers, object_invocations, invocation_idempotency,
   interaction_messages, knowledge_revisions, knowledge_documents, knowledge_chunks,
