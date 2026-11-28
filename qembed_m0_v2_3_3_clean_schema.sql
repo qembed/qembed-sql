@@ -1419,6 +1419,20 @@ CREATE TABLE task_invocations (
 CREATE INDEX idx_task_invocations_invocation
   ON task_invocations (tenant_id, object_id, invocation_id);
 
+-- Checkpoints are immutable history. object_tasks.checkpoint remains the
+-- current JSON projection for compatibility; sequence/step columns are the
+-- CAS cursor for the Task aggregate.
+CREATE TABLE task_checkpoints (
+  tenant_id UUID NOT NULL, object_id UUID NOT NULL, task_id UUID NOT NULL,
+  invocation_id UUID NOT NULL, sequence BIGINT NOT NULL CHECK (sequence > 0),
+  step_index INTEGER NOT NULL CHECK (step_index >= 0),
+  state JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, object_id, task_id, sequence),
+  UNIQUE (tenant_id, object_id, task_id, step_index),
+  FOREIGN KEY (tenant_id, object_id, task_id, invocation_id)
+    REFERENCES task_invocations(tenant_id, object_id, task_id, invocation_id)
+);
+
 CREATE FUNCTION object_tasks_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, public AS $object_tasks_guard$
 DECLARE
@@ -1542,20 +1556,6 @@ $task_checkpoint_guard$;
 CREATE TRIGGER trg_task_checkpoints_guard
   BEFORE INSERT OR UPDATE OR DELETE ON task_checkpoints
   FOR EACH ROW EXECUTE FUNCTION task_checkpoint_guard();
-
--- Checkpoints are immutable history. object_tasks.checkpoint remains the
--- current JSON projection for compatibility; sequence/step columns are the
--- CAS cursor for the Task aggregate.
-CREATE TABLE task_checkpoints (
-  tenant_id UUID NOT NULL, object_id UUID NOT NULL, task_id UUID NOT NULL,
-  invocation_id UUID NOT NULL, sequence BIGINT NOT NULL CHECK (sequence > 0),
-  step_index INTEGER NOT NULL CHECK (step_index >= 0),
-  state JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (tenant_id, object_id, task_id, sequence),
-  UNIQUE (tenant_id, object_id, task_id, step_index),
-  FOREIGN KEY (tenant_id, object_id, task_id, invocation_id)
-    REFERENCES task_invocations(tenant_id, object_id, task_id, invocation_id)
-);
 
 CREATE TABLE deletion_jobs (
   id UUID PRIMARY KEY, tenant_id UUID NOT NULL, caller_id UUID NOT NULL,
