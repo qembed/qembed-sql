@@ -45,3 +45,12 @@ The inventory and document headings/content were reviewed. The SQL docs include 
 5. run the SQL PostgreSQL smoke workflow and any affected provenance workflow.
 
 **Audit outcome:** no safe deletion is approved in this pass. All 16 files currently carry unique normative, audit, acceptance, migration or evidence content. Keep them as the detailed reference set; the project report remains the concise current-status entry point.
+## Technical cross-reference pass (2026-11-30)
+
+- Checked relative Markdown links across all 16 Markdown files in the repository tree. Every discovered relative link target exists; no broken local Markdown links were found in this pass.
+- Inspected all nine GitHub Actions workflow files and all six shell/Python helper scripts. Workflow references to migrations, tests and helper scripts resolve to files in the current tree; the root clean-schema path is explicitly used by README.md, tests/run_smoke.sh and the RT-058/RT-061/RT-062/RT-063 migration smoke scripts.
+- Compared Git blob identities across the complete repository tree. No two files share an identical blob SHA; there are no exact byte-for-byte duplicate files.
+- Two files share the basename qembed_m0_v2_3_3_clean_schema.sql but are not duplicates: the repository-root copy is the PostgreSQL 19 / pgvector 0.8.7 candidate (2,686 lines), while qembed/qembed-sql/qembed_m0_v2_3_3_clean_schema.sql is a distinct PostgreSQL 15+ / pgvector 0.8 candidate (2,044 lines). Their contents and compatibility gates differ materially.
+- The repository README and smoke harness point to the root schema. The nested copy was not referenced by the Markdown, workflow or helper-script files inspected in this pass. However, the SQL schemas are implementation artifacts, and the repository code-search index is not enabled; absence of search results is not proof of no source references.
+
+**Outcome:** no SQL file is approved for deletion or movement. In particular, the two clean-schema candidates must not be collapsed or treated as duplicates. Preserve both until their provenance, supported target and intended lifecycle are explicitly resolved.
