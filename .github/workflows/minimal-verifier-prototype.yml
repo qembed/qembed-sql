@@ -204,9 +204,10 @@ jobs:
             postgresql-server-dev-${{ matrix.postgresql }} \
             python3-venv python3-psycopg2
           sudo pg_ctlcluster ${{ matrix.postgresql }} main start
-          pg_config --version
-          test "$(pg_config --version | cut -d" " -f1-2)" = "PostgreSQL ${{ matrix.postgresql }}.0"
-          pg_isready --host=/var/run/postgresql
+          PG_CONFIG_BIN="/usr/lib/postgresql/${{ matrix.postgresql }}/bin/pg_config"
+          "$PG_CONFIG_BIN" --version
+          test "$("$PG_CONFIG_BIN" --version | cut -d" " -f1-2)" = "PostgreSQL ${{ matrix.postgresql }}.0"
+          pg_isready --host=/var/run/postgresql --port=5432
 
       - name: Build and install verifier on the Ubuntu host
         run: |
