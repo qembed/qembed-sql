@@ -50,6 +50,8 @@ BEGIN
  'budget_event_dedup',
  'object_goals',
  'object_tasks',
+ 'task_invocations',
+ 'task_checkpoints',
  'deletion_jobs',
  'deletion_ledger',
  'principal_caller_delegations',
