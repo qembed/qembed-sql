@@ -45,6 +45,7 @@ The inventory and document headings/content were reviewed. The SQL docs include 
 5. run the SQL PostgreSQL smoke workflow and any affected provenance workflow.
 
 **Audit outcome:** no safe deletion is approved in this pass. All 16 files currently carry unique normative, audit, acceptance, migration or evidence content. Keep them as the detailed reference set; the project report remains the concise current-status entry point.
+
 ## Technical cross-reference pass (2026-11-30)
 
 - Checked relative Markdown links across all 16 Markdown files in the repository tree. Every discovered relative link target exists; no broken local Markdown links were found in this pass.
