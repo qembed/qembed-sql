@@ -1912,7 +1912,7 @@ BEGIN
        'event_stream_counters','events','outbox_messages','outbox_publication_receipts','object_budgets',
        'budget_reservations','provider_call_attempts','usage_counters','caller_usage_counters',
        'budget_event_dedup','rate_limit_buckets','kill_switches','object_goals',
-       'object_tasks','task_invocations','task_checkpoints','deletion_jobs','deletion_ledger','retention_log'
+       'object_tasks','task_invocations','task_checkpoints','task_step_executions','deletion_jobs','deletion_ledger','retention_log'
      ]);
   IF unclassified_tables IS NOT NULL THEN
     RAISE EXCEPTION 'public tables lack an explicit tenant/global classification: %', unclassified_tables
