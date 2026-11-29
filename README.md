@@ -266,3 +266,15 @@ database.
 `tests/run_rt061_migration_smoke.sh` applies the Runtime migration to a clean
 database and exercises completed-work erasure, in-flight cancellation deferral,
 and subsequent replay completion.
+
+
+## RUST-096: durable Task step execution
+
+The canonical Task schema includes `task_step_executions`, keyed by tenant,
+Object, Task and step index. A Started row is committed before invoking a step
+handler and fixes a stable idempotency key plus input hash. After a crash, the
+same step may be attempted again only with that same key and identical input;
+the handler must honor the key to make replay safe. The Completed transition
+references the immutable Task checkpoint and is committed atomically with the
+Task cursor/history. Completed step rows are immutable and cannot be deleted.
+The table is tenant-RLS protected.

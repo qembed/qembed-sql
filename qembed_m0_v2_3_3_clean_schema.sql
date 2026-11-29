@@ -1433,6 +1433,63 @@ CREATE TABLE task_checkpoints (
     REFERENCES task_invocations(tenant_id, object_id, task_id, invocation_id)
 );
 
+-- A step execution is durable before its handler runs. The stable key is
+-- reused after a crash; a handler may safely replay only when it honors that
+-- idempotency key. Completed rows point at the immutable Task checkpoint.
+CREATE TABLE task_step_executions (
+  tenant_id UUID NOT NULL, object_id UUID NOT NULL, task_id UUID NOT NULL,
+  step_index INTEGER NOT NULL CHECK (step_index >= 0),
+  idempotency_key TEXT NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 200),
+  input_hash BYTEA NOT NULL CHECK (octet_length(input_hash) = 32),
+  status TEXT NOT NULL CHECK (status IN ('Started','Completed')),
+  result JSONB,
+  completed_step_index INTEGER,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  completed_at TIMESTAMPTZ,
+  PRIMARY KEY (tenant_id, object_id, task_id, step_index),
+  UNIQUE (tenant_id, object_id, task_id, idempotency_key),
+  FOREIGN KEY (tenant_id, object_id, task_id)
+    REFERENCES object_tasks(tenant_id, object_id, id),
+  FOREIGN KEY (tenant_id, object_id, task_id, completed_step_index)
+    REFERENCES task_checkpoints(tenant_id, object_id, task_id, step_index),
+  CHECK ((status = 'Started' AND result IS NULL
+          AND completed_step_index IS NULL AND completed_at IS NULL)
+      OR (status = 'Completed' AND result IS NOT NULL
+          AND completed_step_index = step_index AND completed_at IS NOT NULL))
+);
+
+CREATE FUNCTION task_step_execution_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $task_step_execution_guard$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.status <> 'Started' OR NEW.result IS NOT NULL
+       OR NEW.completed_step_index IS NOT NULL OR NEW.completed_at IS NOT NULL THEN
+      RAISE EXCEPTION 'Task step execution must start in Started state'
+        USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF (NEW.tenant_id, NEW.object_id, NEW.task_id, NEW.step_index,
+      NEW.idempotency_key, NEW.input_hash, NEW.started_at)
+     IS DISTINCT FROM
+     (OLD.tenant_id, OLD.object_id, OLD.task_id, OLD.step_index,
+      OLD.idempotency_key, OLD.input_hash, OLD.started_at) THEN
+    RAISE EXCEPTION 'Task step execution identity is immutable'
+      USING ERRCODE = '55000';
+  END IF;
+  IF OLD.status <> 'Started' OR NEW.status <> 'Completed'
+     OR NEW.completed_step_index <> NEW.step_index
+     OR NEW.result IS NULL OR NEW.completed_at IS NULL THEN
+    RAISE EXCEPTION 'Task step execution may transition Started -> Completed exactly once'
+      USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END
+$task_step_execution_guard$;
+CREATE TRIGGER trg_task_step_execution_guard
+  BEFORE INSERT OR UPDATE OR DELETE ON task_step_executions
+  FOR EACH ROW EXECUTE FUNCTION task_step_execution_guard();
+
 CREATE FUNCTION object_tasks_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, public AS $object_tasks_guard$
 DECLARE
@@ -1628,7 +1685,7 @@ BEGIN
     'object_tools','policy_decisions',
     'tool_command_payloads','tool_executions','events','outbox_messages','object_budgets',
     'budget_reservations','provider_call_attempts','usage_counters','caller_usage_counters','budget_event_dedup',
-    'object_goals','object_tasks','task_invocations','task_checkpoints','deletion_jobs','deletion_ledger',
+    'object_goals','object_tasks','task_invocations','task_checkpoints','task_step_executions','deletion_jobs','deletion_ledger',
     'principal_caller_delegations','event_stream_counters']
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
@@ -1796,7 +1853,7 @@ BEGIN
       'object_tools','policy_decisions','tool_command_payloads','tool_executions',
       'event_stream_counters','events','outbox_messages','outbox_publication_receipts','object_budgets',
       'budget_reservations','provider_call_attempts','usage_counters','caller_usage_counters',
-      'budget_event_dedup','object_goals','object_tasks','task_invocations','task_checkpoints','deletion_jobs','deletion_ledger'
+      'budget_event_dedup','object_goals','object_tasks','task_invocations','task_checkpoints','task_step_executions','deletion_jobs','deletion_ledger'
     ]) AS expected(table_name)
     LEFT JOIN pg_class c ON c.relname=expected.table_name
       AND c.relnamespace='public'::regnamespace AND c.relkind IN ('r','p')
@@ -1855,7 +1912,7 @@ BEGIN
        'event_stream_counters','events','outbox_messages','outbox_publication_receipts','object_budgets',
        'budget_reservations','provider_call_attempts','usage_counters','caller_usage_counters',
        'budget_event_dedup','rate_limit_buckets','kill_switches','object_goals',
-       'object_tasks','task_invocations','task_checkpoints','deletion_jobs','deletion_ledger','retention_log'
+       'object_tasks','task_invocations','task_checkpoints','task_step_executions','deletion_jobs','deletion_ledger','retention_log'
      ]);
   IF unclassified_tables IS NOT NULL THEN
     RAISE EXCEPTION 'public tables lack an explicit tenant/global classification: %', unclassified_tables
@@ -2225,6 +2282,7 @@ GRANT SELECT (tenant_id, caller_id, principal_kind, disabled_at) ON owner_princi
 GRANT SELECT (tenant_id, caller_id, token_hash, revoked_at) ON owner_credentials TO qembed_runtime;
 GRANT SELECT ON principal_caller_delegations TO qembed_runtime;
 GRANT SELECT, INSERT ON task_invocations, task_checkpoints TO qembed_runtime;
+GRANT SELECT, INSERT, UPDATE ON task_step_executions TO qembed_runtime;
 GRANT SELECT, INSERT, UPDATE ON
   objects, object_versions, callers, object_invocations, invocation_idempotency,
   interaction_messages, knowledge_revisions, knowledge_documents, knowledge_chunks,
