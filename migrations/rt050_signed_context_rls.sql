@@ -59,6 +59,24 @@ BEGIN
  END LOOP;
 END $tenant_policies$;
 
+-- RUST-094 adds Task child tables after the original RT-050 policy list was
+-- established. They are optional for older schemas, but must use signed
+-- context whenever present.
+DO $optional_task_child_policies$
+BEGIN
+ IF to_regclass('public.task_invocations') IS NOT NULL THEN
+   ALTER POLICY tenant_isolation ON public.task_invocations TO qembed_runtime
+     USING (tenant_id = (SELECT qembed_crypto.current_tenant_id()))
+     WITH CHECK (tenant_id = (SELECT qembed_crypto.current_tenant_id()));
+ END IF;
+ IF to_regclass('public.task_checkpoints') IS NOT NULL THEN
+   ALTER POLICY tenant_isolation ON public.task_checkpoints TO qembed_runtime
+     USING (tenant_id = (SELECT qembed_crypto.current_tenant_id()))
+     WITH CHECK (tenant_id = (SELECT qembed_crypto.current_tenant_id()));
+ END IF;
+END
+$optional_task_child_policies$;
+
 -- RT-063 may add this table after RT-050 is already installed. Keep clean
 -- installs and incremental upgrades on the same signed-context policy.
 DO $optional_knowledge_revision_pins$
