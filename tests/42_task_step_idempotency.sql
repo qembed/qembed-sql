@@ -25,11 +25,10 @@ UPDATE object_tasks SET status='Running',version=version+1
 
 SELECT tt.try('RUST-096 persist Started marker before executing step','ok',$q$
   INSERT INTO task_step_executions(
-    tenant_id,object_id,task_id,step_index,invocation_id,idempotency_key,input_hash,status)
+    tenant_id,object_id,task_id,step_index,idempotency_key,input_hash,status)
   VALUES ('aaaaaaaa-0000-0000-0000-000000000001',
           '0b000000-0000-0000-0000-000000000001',
           '96000000-0000-0000-0000-000000000001',0,
-          '1a000000-0000-0000-0000-000000000001',
           'task:96000000-0000-0000-0000-000000000001:step:0',
           decode(repeat('11',32),'hex'),'Started')
 $q$);
