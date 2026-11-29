@@ -44,6 +44,7 @@ The following release gates remain open:
 - The approved scope is PostgreSQL 19 on Linux x86_64 only; all other PostgreSQL majors, operating-system families and CPU architectures are unsupported.
 - The approved concrete target is **Ubuntu 24.04 LTS x86_64**; other Linux distributions and releases are unsupported.
 - CI matrix entries are derived from PostgreSQL 19 on Ubuntu 24.04 LTS x86_64.
+- The dedicated target job asserts Ubuntu 24.04 and x86_64, installs PostgreSQL 19 on the host, builds/installs the verifier, and runs RFC 8032, least-privilege, RLS InitPlan and transaction-context/JCS issuer probes.
 - PostgreSQL 19 is the only PostgreSQL target requiring validation; no cross-major compatibility claim is made.
 
 **Dependency:** Must precede final ABI matrix and packaging decisions.
@@ -178,7 +179,7 @@ Maintain one evidence row per gate and target. Do not mark a gate complete based
 
 | Gate | Required evidence | Status |
 |---|---|---|
-| RG-01 | PostgreSQL 19 on Ubuntu 24.04 LTS x86_64; matching CI matrix and deployment model | IN_PROGRESS — target tuple approved; CI/deployment evidence pending |
+| RG-01 | PostgreSQL 19 on Ubuntu 24.04 LTS x86_64; matching CI matrix and deployment model | IN_PROGRESS — target tuple approved; approved-target CI job passed on commit `620dba5e6b69ba0bcf32995f97efebf27f004304` ([workflow run #46305170105](https://github.com/qembed/qembed-sql/actions/runs/46305170105)); deployment model pending |
 | RG-02 | ABI contract, symbol/dependency checks, install/upgrade tests | OPEN |
 | RG-03 | Successful exact-candidate independent builds, attestation verification and retained artifacts | IN_PROGRESS — implementation exists; candidate acceptance pending |
 | RG-04 | Signed package plus clean install/upgrade/rollback evidence and operator guide | OPEN |
@@ -207,4 +208,4 @@ For every evidence entry, record:
 
 ## 6. Immediate next action
 
-RG-01 target decision: PostgreSQL 19 on Ubuntu 24.04 LTS x86_64 only. Derive the ABI test matrix and packaging targets from this exact target; do not advertise support for other PostgreSQL majors, Linux distributions/releases, operating systems or architectures.
+RG-01 target decision: PostgreSQL 19 on Ubuntu 24.04 LTS x86_64 only. The dedicated target CI job passes on the approved tuple. Next, select the deployment model and package format; do not advertise support for other PostgreSQL majors, Linux distributions/releases, operating systems or architectures.
