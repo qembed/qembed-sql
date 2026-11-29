@@ -33,17 +33,18 @@ The following release gates remain open:
 **Purpose:** Avoid inventing compatibility promises from the fact that one CI target currently passes.
 
 **Work:**
-- Decide which PostgreSQL major versions are supported for the first production release.
-- Decide supported operating systems/distributions and CPU architectures for the native extension.
+- Supported PostgreSQL major version: **PostgreSQL 19 only**. No other PostgreSQL major is in scope.
+- Supported operating-system family and architecture: **Linux x86_64 only**. Other operating systems and CPU architectures are out of scope.
+- Select and record the concrete Linux distribution(s) and release versions before packaging and target-specific ABI validation.
 - Record whether support means build/install compatibility, functional test coverage, or both.
 - Identify the production deployment model (self-managed package, container image, or another explicitly chosen distribution channel).
 - Record exclusions and the policy for adding/removing a supported target.
 
 **Acceptance:**
-- An approved compatibility statement names every supported PostgreSQL major, OS/distribution and architecture.
-- Unsupported targets are explicitly listed as unsupported rather than inferred.
-- CI matrix entries are derived from that approved statement.
-- PostgreSQL 19 remains the only demonstrated verifier target until each additional target has passed its required checks.
+- The approved scope is PostgreSQL 19 on Linux x86_64 only; all other PostgreSQL majors, operating-system families and CPU architectures are unsupported.
+- The concrete Linux distribution(s) and release versions are recorded before package/ABI acceptance; this plan does not silently assume a distribution.
+- CI matrix entries are derived from the approved scope and selected Linux distribution(s).
+- PostgreSQL 19 is the only PostgreSQL target requiring validation; no cross-major compatibility claim is made.
 
 **Dependency:** Must precede final ABI matrix and packaging decisions.
 
@@ -161,7 +162,7 @@ The following release gates remain open:
 
 ## 3. Recommended execution order
 
-1. **RG-01 — Support/deployment decision.** Resolve the supported PostgreSQL, OS and architecture matrix before promising compatibility.
+1. **RG-01 — Support/deployment decision.** PostgreSQL 19 and Linux x86_64 are fixed; record the concrete Linux distribution(s) before promising package-level compatibility.
 2. **RG-02 — ABI contract and compatibility tests.** Define the extension contract and test it on the approved matrix.
 3. **RG-03 — Release build provenance.** Extend/run the existing provenance workflow for the exact release candidate and each required target.
 4. **RG-04 — Packaging and lifecycle.** Build and test install/upgrade/rollback procedures using the attested artifacts.
@@ -177,7 +178,7 @@ Maintain one evidence row per gate and target. Do not mark a gate complete based
 
 | Gate | Required evidence | Status |
 |---|---|---|
-| RG-01 | Approved support/deployment decision and matching CI matrix | OPEN |
+| RG-01 | PostgreSQL 19 + Linux x86_64 scope approved; concrete Linux distribution(s) and matching CI matrix still to be recorded | IN_PROGRESS — version, OS family and architecture decided |
 | RG-02 | ABI contract, symbol/dependency checks, install/upgrade tests | OPEN |
 | RG-03 | Successful exact-candidate independent builds, attestation verification and retained artifacts | IN_PROGRESS — implementation exists; candidate acceptance pending |
 | RG-04 | Signed package plus clean install/upgrade/rollback evidence and operator guide | OPEN |
@@ -196,7 +197,8 @@ For every evidence entry, record:
 ## 5. Explicit non-goals and safety boundaries
 
 - This plan does not approve the native verifier or signed-context RLS migration for production.
-- It does not select PostgreSQL versions, operating systems, CPU architectures, package formats or release-support periods on behalf of the project owner.
+- The supported target is PostgreSQL 19 on Linux x86_64 only. Other PostgreSQL majors, operating-system families and CPU architectures are out of scope.
+- Concrete Linux distribution(s), package formats and release-support periods remain to be selected; this plan does not invent them.
 - It does not claim the existing PostgreSQL 19 CI proves compatibility with other PostgreSQL majors.
 - It does not treat reproducible builds as proof of ABI compatibility or absence of vulnerabilities.
 - It does not treat automated fuzzing as a replacement for independent code review or external adversarial testing.
@@ -205,4 +207,4 @@ For every evidence entry, record:
 
 ## 6. Immediate next action
 
-Start with RG-01: record the intended PostgreSQL major-version support range and deployment targets. Once that decision is approved, derive the ABI test matrix and packaging targets from it. Until then, keep PostgreSQL 19 as the only currently demonstrated verifier target and do not advertise broader compatibility.
+RG-01 scope decision: PostgreSQL 19 on Linux x86_64 only. The remaining RG-01 detail is to name the concrete Linux distribution(s) and release versions. Derive the ABI test matrix and packaging targets from that explicit distribution choice; do not advertise support for other PostgreSQL majors, operating systems or architectures.
