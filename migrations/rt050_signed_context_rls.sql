@@ -74,6 +74,11 @@ BEGIN
      USING (tenant_id = (SELECT qembed_crypto.current_tenant_id()))
      WITH CHECK (tenant_id = (SELECT qembed_crypto.current_tenant_id()));
  END IF;
+ IF to_regclass('public.task_step_executions') IS NOT NULL THEN
+   ALTER POLICY tenant_isolation ON public.task_step_executions TO qembed_runtime
+     USING (tenant_id = (SELECT qembed_crypto.current_tenant_id()))
+     WITH CHECK (tenant_id = (SELECT qembed_crypto.current_tenant_id()));
+ END IF;
 END
 $optional_task_child_policies$;
 
