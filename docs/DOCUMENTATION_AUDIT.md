@@ -1,7 +1,7 @@
 # SQL Markdown documentation audit
 
-**Baseline:** `master` after the SQL project-report consolidation merge  
-**Inventory:** 16 Markdown files (recursive tree, 2026-11-30)  
+**Baseline:** `master` after the SQL project-report consolidation merge
+**Inventory:** 16 Markdown files (recursive tree, 2026-11-30)
 **Purpose:** per-file disposition before archival or deletion.
 
 ## Disposition rules
