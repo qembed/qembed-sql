@@ -165,3 +165,77 @@ jobs:
             ${{ runner.temp }}/qsa003-fuzz-environment.txt
           if-no-files-found: warn
           retention-days: 90
+
+  approved-target-pg19-ubuntu2404:
+    name: Approved target PostgreSQL ${{ matrix.postgresql }} / Ubuntu 24.04 / x86_64
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - postgresql: 19
+            runner: ubuntu-24.04
+            architecture: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assert the approved operating-system and architecture tuple
+        run: |
+          set -euxo pipefail
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = "24.04"
+          test "$(uname -m)" = "${{ matrix.architecture }}"
+          printf 'Ubuntu %s (%s), architecture=%s\n' "$VERSION_ID" "$VERSION_CODENAME" "$(uname -m)"
+
+      - name: Install PostgreSQL 19 from the PostgreSQL APT repository
+        run: |
+          set -euxo pipefail
+          sudo install -d /usr/share/postgresql-common/pgdg
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+            | sudo gpg --dearmor --yes -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libsodium-dev \
+            postgresql-${{ matrix.postgresql }} \
+            postgresql-server-dev-${{ matrix.postgresql }} \
+            python3-venv python3-psycopg2
+          sudo pg_createcluster ${{ matrix.postgresql }} main --start
+          PG_CONFIG_BIN="/usr/lib/postgresql/${{ matrix.postgresql }}/bin/pg_config"
+          "$PG_CONFIG_BIN" --version
+          test "$("$PG_CONFIG_BIN" --version | cut -d" " -f1-2)" = "PostgreSQL ${{ matrix.postgresql }}.0"
+          PG_PORT="$(pg_lsclusters --no-header | awk '$1 == "${{ matrix.postgresql }}" && $2 == "main" { print $3 }')"
+          test -n "$PG_PORT"
+          echo "PGPORT=$PG_PORT" >> "$GITHUB_ENV"
+          pg_isready --host=/var/run/postgresql --port="$PG_PORT"
+
+      - name: Build and install verifier on the Ubuntu host
+        run: |
+          set -euxo pipefail
+          make -C extensions/qembed_context_verify \
+            PG_CONFIG="/usr/lib/postgresql/${{ matrix.postgresql }}/bin/pg_config"
+          ldd extensions/qembed_context_verify/qembed_context_verify.so | grep "libsodium.so.23"
+          sudo make -C extensions/qembed_context_verify \
+            PG_CONFIG="/usr/lib/postgresql/${{ matrix.postgresql }}/bin/pg_config" install
+
+      - name: Verify RFC 8032 vector, least privilege and RLS InitPlan
+        run: |
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -p "$PGPORT" -d postgres \
+            -f tests/qembed_context_verify_pg19_probe.sql
+
+      - name: Verify transaction-bound context and JCS issuer on Ubuntu
+        run: |
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -p "$PGPORT" -d postgres \
+            -f tests/qembed_context_verify_transaction_setup.sql
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -p "$PGPORT" -d postgres \
+            -f migrations/rt059_anonymous_context_v2.sql
+          sudo -u postgres python3 -m venv --system-site-packages /tmp/qsa003-issuer-venv
+          sudo -u postgres /tmp/qsa003-issuer-venv/bin/pip install --disable-pip-version-check rfc8785
+          sudo install -o postgres -g postgres -m 0644 \
+            tests/qembed_context_verify_transaction_probe.py \
+            /tmp/qembed_context_verify_transaction_probe.py
+          sudo -u postgres env PGPORT="$PGPORT" /tmp/qsa003-issuer-venv/bin/python \
+            /tmp/qembed_context_verify_transaction_probe.py
