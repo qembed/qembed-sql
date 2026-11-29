@@ -234,5 +234,8 @@ jobs:
             -f migrations/rt059_anonymous_context_v2.sql
           sudo -u postgres python3 -m venv --system-site-packages /tmp/qsa003-issuer-venv
           sudo -u postgres /tmp/qsa003-issuer-venv/bin/pip install --disable-pip-version-check rfc8785
+          sudo install -o postgres -g postgres -m 0644 \
+            tests/qembed_context_verify_transaction_probe.py \
+            /tmp/qembed_context_verify_transaction_probe.py
           sudo -u postgres env PGPORT="$PGPORT" /tmp/qsa003-issuer-venv/bin/python \
-            tests/qembed_context_verify_transaction_probe.py
+            /tmp/qembed_context_verify_transaction_probe.py
