@@ -1853,7 +1853,7 @@ BEGIN
       'object_tools','policy_decisions','tool_command_payloads','tool_executions',
       'event_stream_counters','events','outbox_messages','outbox_publication_receipts','object_budgets',
       'budget_reservations','provider_call_attempts','usage_counters','caller_usage_counters',
-      'budget_event_dedup','object_goals','object_tasks','task_invocations','task_checkpoints','deletion_jobs','deletion_ledger'
+      'budget_event_dedup','object_goals','object_tasks','task_invocations','task_checkpoints','task_step_executions','deletion_jobs','deletion_ledger'
     ]) AS expected(table_name)
     LEFT JOIN pg_class c ON c.relname=expected.table_name
       AND c.relnamespace='public'::regnamespace AND c.relkind IN ('r','p')
