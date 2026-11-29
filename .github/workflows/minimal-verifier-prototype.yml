@@ -207,7 +207,10 @@ jobs:
           PG_CONFIG_BIN="/usr/lib/postgresql/${{ matrix.postgresql }}/bin/pg_config"
           "$PG_CONFIG_BIN" --version
           test "$("$PG_CONFIG_BIN" --version | cut -d" " -f1-2)" = "PostgreSQL ${{ matrix.postgresql }}.0"
-          pg_isready --host=/var/run/postgresql --port=5432
+          PG_PORT="$(pg_lsclusters --no-header | awk '$1 == "${{ matrix.postgresql }}" && $2 == "main" { print $3 }')"
+          test -n "$PG_PORT"
+          echo "PGPORT=$PG_PORT" >> "$GITHUB_ENV"
+          pg_isready --host=/var/run/postgresql --port="$PG_PORT"
 
       - name: Build and install verifier on the Ubuntu host
         run: |
@@ -220,16 +223,16 @@ jobs:
 
       - name: Verify RFC 8032 vector, least privilege and RLS InitPlan
         run: |
-          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d postgres \
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -p "$PGPORT" -d postgres \
             -f tests/qembed_context_verify_pg19_probe.sql
 
       - name: Verify transaction-bound context and JCS issuer on Ubuntu
         run: |
-          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d postgres \
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -p "$PGPORT" -d postgres \
             -f tests/qembed_context_verify_transaction_setup.sql
-          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d postgres \
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -p "$PGPORT" -d postgres \
             -f migrations/rt059_anonymous_context_v2.sql
           sudo -u postgres python3 -m venv --system-site-packages /tmp/qsa003-issuer-venv
           sudo -u postgres /tmp/qsa003-issuer-venv/bin/pip install --disable-pip-version-check rfc8785
-          sudo -u postgres /tmp/qsa003-issuer-venv/bin/python \
+          sudo -u postgres env PGPORT="$PGPORT" /tmp/qsa003-issuer-venv/bin/python \
             tests/qembed_context_verify_transaction_probe.py
