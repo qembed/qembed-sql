@@ -1686,7 +1686,7 @@ BEGIN
     'object_tools','policy_decisions',
     'tool_command_payloads','tool_executions','events','outbox_messages','object_budgets',
     'budget_reservations','provider_call_attempts','usage_counters','caller_usage_counters','budget_event_dedup',
-    'object_goals','object_tasks','task_invocations','task_checkpoints','deletion_jobs','deletion_ledger',
+    'object_goals','object_tasks','task_invocations','task_checkpoints','task_step_executions','deletion_jobs','deletion_ledger',
     'principal_caller_delegations','event_stream_counters']
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
@@ -2283,6 +2283,7 @@ GRANT SELECT (tenant_id, caller_id, principal_kind, disabled_at) ON owner_princi
 GRANT SELECT (tenant_id, caller_id, token_hash, revoked_at) ON owner_credentials TO qembed_runtime;
 GRANT SELECT ON principal_caller_delegations TO qembed_runtime;
 GRANT SELECT, INSERT ON task_invocations, task_checkpoints TO qembed_runtime;
+GRANT SELECT, INSERT, UPDATE ON task_step_executions TO qembed_runtime;
 GRANT SELECT, INSERT, UPDATE ON
   objects, object_versions, callers, object_invocations, invocation_idempotency,
   interaction_messages, knowledge_revisions, knowledge_documents, knowledge_chunks,
